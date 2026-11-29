@@ -1,41 +1,37 @@
-// utils/matchmaking.js
-// Rule-based member suggestions for a workspace.
-// For one user, ranks the other workspace members by skills fit and shared availability.
-//
-// skillMode:
-//   "complementary" (default): rewards candidates who bring skills the user does NOT have
-//   "similar": rewards candidates who share skills with the user
+const Anthropic = require("@anthropic-ai/sdk");
 
-const TARGET_OVERLAP_MINUTES = 360; // 6 hrs/week of shared time counts as a full availability score
-const WEIGHTS = { skills: 0.5, availability: 0.5 };
-const NO_OVERLAP_PENALTY = 0.4; // multiplier applied when two people share zero meeting time
+let client;
+const getClient = () => (client ||= new Anthropic());
+const MODEL = process.env.MATCH_MODEL || "claude-sonnet-5-5";
+const MAX_CANDIDATES = 30;
+const TARGET_MINUTES = 360;
+const NO_OVERLAP_CAP = 40;
+const NO_MEMBERS = "No other members have joined this workspace yet.";
 
-function timeToMinutes(timeStr) {
-    // mysql2 returns TIME columns as "HH:MM:SS"
-    const [h, m] = String(timeStr).split(":").map(Number);
+const SYSTEM = `You match teammates in a workspace. You get ONE user ("me") and a list of candidates.
+"overlapHours" is the precomputed weekly meeting time with "me". Trust it.
+Score each candidate 0-100 on how well they'd work with "me":
+- skill fit, judged by meaning ("JavaScript" and "Node.js" are related). Mode "complementary" favors skills "me" lacks. Mode "similar" favors shared skills.
+- meeting time: 6+ hours/week is excellent. 0 hours means score at most ${NO_OVERLAP_CAP}.
+Reply with ONLY a JSON object. Start with { and write nothing before or after it. Include every candidate.
+{"ranking":[{"userID":<number>,"score":<integer>}]}`;
+
+const toMinutes = t => {
+    const [h, m] = String(t).split(":").map(Number);
     return h * 60 + m;
-}
+};
 
-function overlapMinutes(startA, endA, startB, endB) {
-    return Math.max(0, Math.min(endA, endB) - Math.max(startA, startB));
-}
-
-// Total minutes per week that two users' availability blocks overlap
-function computeAvailabilityOverlap(availA, availB) {
+function overlapMinutes(a, b) {
     let total = 0;
-    for (const a of availA) {
-        for (const b of availB) {
-            if (a.day !== b.day) continue;
-            total += overlapMinutes(
-                timeToMinutes(a.start), timeToMinutes(a.end),
-                timeToMinutes(b.start), timeToMinutes(b.end)
-            );
+    for (const x of a) {
+        for (const y of b) {
+            if (x.day !== y.day) continue;
+            total += Math.max(0, Math.min(toMinutes(x.end), toMinutes(y.end)) - Math.max(toMinutes(x.start), toMinutes(y.start)));
         }
     }
     return total;
 }
 
-// Lowercase-dedupe a skills list, keeping the first original spelling
 function uniqueSkills(list) {
     const seen = new Map();
     for (const s of list) {
@@ -45,75 +41,95 @@ function uniqueSkills(list) {
     return [...seen.values()];
 }
 
-function computeSkillScore(userSkills, candidateSkills, mode) {
-    const mine = new Set(userSkills.map(s => s.toLowerCase()));
-    const shared = candidateSkills.filter(s => mine.has(s.toLowerCase()));
-    const added = candidateSkills.filter(s => !mine.has(s.toLowerCase()));
+const clamp = n => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
+const byMatch = (a, b) => b.matchPercent - a.matchPercent || b.overlapHours - a.overlapHours;
 
-    let score = 0;
-    if (userSkills.length > 0 && candidateSkills.length > 0) {
-        if (mode === "similar") {
-            // Jaccard: shared / union
-            const union = userSkills.length + candidateSkills.length - shared.length;
-            score = shared.length / union;
-        } else {
-            // fraction of the candidate's skills the user lacks
-            score = added.length / candidateSkills.length;
-        }
-    }
-    return { score, shared, added };
-}
-
-// Pure scoring function (no database), easy to test.
-// me / candidates look like { userID, username, skills: [..], availability: [{day,start,end}] }
 function scoreCandidates(me, candidates, { skillMode = "complementary" } = {}) {
-    const mySkills = uniqueSkills(me.skills);
+    const mine = uniqueSkills(me.skills);
+    const mineSet = new Set(mine.map(s => s.toLowerCase()));
 
-    const scored = candidates.map(c => {
-        const candSkills = uniqueSkills(c.skills);
-        const skill = computeSkillScore(mySkills, candSkills, skillMode);
-        const overlapMins = computeAvailabilityOverlap(me.availability, c.availability);
-        const availabilityScore = Math.min(overlapMins / TARGET_OVERLAP_MINUTES, 1);
+    return candidates.map(c => {
+        const skills = uniqueSkills(c.skills);
+        const sharedSkills = skills.filter(s => mineSet.has(s.toLowerCase()));
+        const newSkills = skills.filter(s => !mineSet.has(s.toLowerCase()));
 
-        let total = skill.score * WEIGHTS.skills + availabilityScore * WEIGHTS.availability;
+        let skillScore = 0;
+        if (mine.length && skills.length) {
+            skillScore = skillMode === "similar"
+                ? sharedSkills.length / (mine.length + skills.length - sharedSkills.length)
+                : newSkills.length / skills.length;
+        }
 
-        // No shared meeting time means they can't realistically work together,
-        // so push them down the list no matter how good the skills fit is.
-        const noOverlap = overlapMins === 0;
-        if (noOverlap) total *= NO_OVERLAP_PENALTY;
+        const mins = overlapMinutes(me.availability, c.availability);
+        const availabilityScore = Math.min(mins / TARGET_MINUTES, 1);
+        const noOverlap = mins === 0;
+        const total = ((skillScore + availabilityScore) / 2) * (noOverlap ? 0.4 : 1);
 
         return {
             userID: c.userID,
             username: c.username,
             displayName: c.displayName || "",
             profilePicture: c.profilePicture || "",
-            skills: candSkills,
-            sharedSkills: skill.shared,
-            newSkills: skill.added,
-            overlapHours: Math.round((overlapMins / 60) * 10) / 10,
-            skillScore: skill.score,
+            skills,
+            sharedSkills,
+            newSkills,
+            overlapHours: Math.round((mins / 60) * 10) / 10,
+            skillScore,
             availabilityScore,
             noOverlap,
             matchPercent: Math.round(total * 100)
         };
+    }).sort(byMatch);
+}
+
+async function aiRank(me, candidates, skillMode) {
+    const scored = scoreCandidates(me, candidates, { skillMode }).slice(0, MAX_CANDIDATES);
+
+    const res = await getClient().messages.create(
+        {
+            model: MODEL,
+            max_tokens: 2000,
+            system: SYSTEM,
+            messages: [{
+                role: "user",
+                content: JSON.stringify({
+                    mode: skillMode,
+                    me: { skills: uniqueSkills(me.skills) },
+                    candidates: scored.map(c => ({ userID: c.userID, skills: c.skills, overlapHours: c.overlapHours }))
+                })
+            }]
+        },
+        { timeout: 20000 }
+    );
+
+    const text = res.content.filter(b => b.type === "text").map(b => b.text).join("");
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("No JSON in AI reply: " + text.slice(0, 150));
+    const out = JSON.parse(match[0]);
+      console.log("AI ranking:", JSON.stringify(out.ranking));
+    if (!Array.isArray(out.ranking)) throw new Error("Bad AI response");
+
+    const ai = new Map(out.ranking.map(r => [Number(r.userID), r]));
+
+    return scored.map(c => {
+        const r = ai.get(Number(c.userID));
+        if (!r) return c;
+        const score = clamp(r.score);
+        return {
+            ...c,
+            matchPercent: c.noOverlap ? Math.min(score, NO_OVERLAP_CAP) : score
+        };
+    }).sort(byMatch);
+}
+
+function rankWithFallback(me, candidates, skillMode) {
+    return aiRank(me, candidates, skillMode).catch(err => {
+        console.error("AI matching failed, using rule-based fallback:", err.message);
+        return scoreCandidates(me, candidates, { skillMode });
     });
-
-    scored.sort((a, b) => b.matchPercent - a.matchPercent || b.overlapHours - a.overlapHours);
-    return scored;
 }
 
-function groupBy(rows, keyFn, valueFn) {
-    const map = new Map();
-    for (const row of rows) {
-        const key = keyFn(row);
-        if (!map.has(key)) map.set(key, []);
-        map.get(key).push(valueFn(row));
-    }
-    return map;
-}
-
-// Main entry point. Three queries total, no matter how many members.
-async function getSuggestionsForUser(pool, workspaceID, userID, options = {}) {
+async function loadWorkspace(pool, workspaceID, userID) {
     const [members] = await pool.query(
         `SELECT u.userID, u.username, p.displayName, p.profilePicture
          FROM User_Workspace uw
@@ -123,111 +139,52 @@ async function getSuggestionsForUser(pool, workspaceID, userID, options = {}) {
         [workspaceID]
     );
 
-    const warnings = [];
     const others = members.filter(m => Number(m.userID) !== Number(userID));
-    if (others.length === 0) {
-        return { suggestions: [], warnings: ["No other members have joined this workspace yet."] };
-    }
+    if (!others.length) return null;
 
     const ids = members.map(m => m.userID);
     const [skillRows] = await pool.query("SELECT userID, skills FROM Skills WHERE userID IN (?)", [ids]);
     const [availRows] = await pool.query("SELECT userID, day, start, end FROM Availability WHERE userID IN (?)", [ids]);
 
-    const skillsByUser = groupBy(skillRows, r => r.userID, r => r.skills);
-    const availByUser = groupBy(availRows, r => r.userID, r => ({ day: r.day, start: r.start, end: r.end }));
-
     const withData = m => ({
         ...m,
-        skills: skillsByUser.get(m.userID) || [],
-        availability: availByUser.get(m.userID) || []
+        skills: skillRows.filter(r => r.userID === m.userID).map(r => r.skills),
+        availability: availRows
+            .filter(r => r.userID === m.userID)
+            .map(({ day, start, end }) => ({ day, start, end }))
     });
 
     const me = withData(members.find(m => Number(m.userID) === Number(userID)) || { userID });
-    if (me.skills.length === 0) warnings.push("Add skills to your profile to improve your matches.");
-    if (me.availability.length === 0) warnings.push("Set your weekly availability to see who you can meet with.");
 
-    const suggestions = scoreCandidates(me, others.map(withData), options);
-    return { suggestions, warnings };
+    const warnings = [];
+    if (!me.skills.length) warnings.push("Add skills to your profile to improve your matches.");
+    if (!me.availability.length) warnings.push("Set your weekly availability to see who you can meet with.");
+
+    return { me, candidates: others.map(withData), warnings };
 }
 
-// Greedy group builder: each pick adds skills the group lacks and
-// overlaps in time with everyone already in the group.
-function buildOptimalGroup(me, candidates, size = 5) {
-    const groupSkills = new Set(uniqueSkills(me.skills).map(s => s.toLowerCase()));
-    const remaining = candidates.map(c => ({ c, skills: uniqueSkills(c.skills) }));
-    const group = [];
+async function getSuggestionsForUser(pool, workspaceID, userID, { skillMode = "complementary" } = {}) {
+    const data = await loadWorkspace(pool, workspaceID, userID);
+    if (!data) return { suggestions: [], warnings: [NO_MEMBERS] };
 
-    while (group.length < size && remaining.length) {
-        const people = [me, ...group.map(g => g.member)];
-        let best = null;
-
-        for (const entry of remaining) {
-            const added = entry.skills.filter(s => !groupSkills.has(s.toLowerCase()));
-            const skillScore = entry.skills.length ? added.length / entry.skills.length : 0;
-
-            const avgOverlap = people.reduce(
-                (sum, p) => sum + computeAvailabilityOverlap(p.availability, entry.c.availability), 0
-            ) / people.length;
-            const availScore = Math.min(avgOverlap / TARGET_OVERLAP_MINUTES, 1);
-
-            let total = skillScore * WEIGHTS.skills + availScore * WEIGHTS.availability;
-            const myOverlap = computeAvailabilityOverlap(me.availability, entry.c.availability);
-            if (myOverlap === 0) total *= NO_OVERLAP_PENALTY;
-
-            if (!best || total > best.total) best = { entry, total, added };
-        }
-
-        remaining.splice(remaining.indexOf(best.entry), 1);
-        best.entry.skills.forEach(s => groupSkills.add(s.toLowerCase()));
-        group.push({
-            member: best.entry.c,
-            userID: best.entry.c.userID,
-            username: best.entry.c.username,
-            displayName: best.entry.c.displayName || "",
-            profilePicture: best.entry.c.profilePicture || "",
-            newSkills: best.added,
-            matchPercent: Math.round(best.total * 100)
-        });
-    }
-    return group;
+    const suggestions = await rankWithFallback(data.me, data.candidates, skillMode);
+    return { suggestions, warnings: data.warnings };
 }
 
 async function getGroupAndPartner(pool, workspaceID, userID, { groupSize = 5 } = {}) {
-    const [members] = await pool.query(
-        `SELECT u.userID, u.username, p.displayName, p.profilePicture
-         FROM User_Workspace uw
-         JOIN User u ON u.userID = uw.userID
-         LEFT JOIN User_Profile p ON p.userID = u.userID
-         WHERE uw.workspaceID = ?`,
-        [workspaceID]
-    );
+    const data = await loadWorkspace(pool, workspaceID, userID);
+    if (!data) return { group: [], partner: null, warnings: [NO_MEMBERS] };
 
-    const others = members.filter(m => Number(m.userID) !== Number(userID));
-    if (others.length === 0) {
-        return { group: [], partner: null, warnings: ["No other members have joined this workspace yet."] };
-    }
+    const [complementary, similar] = await Promise.all([
+        rankWithFallback(data.me, data.candidates, "complementary"),
+        rankWithFallback(data.me, data.candidates, "similar")
+    ]);
 
-    const ids = members.map(m => m.userID);
-    const [skillRows] = await pool.query("SELECT userID, skills FROM Skills WHERE userID IN (?)", [ids]);
-    const [availRows] = await pool.query("SELECT userID, day, start, end FROM Availability WHERE userID IN (?)", [ids]);
-    const skillsByUser = groupBy(skillRows, r => r.userID, r => r.skills);
-    const availByUser = groupBy(availRows, r => r.userID, r => ({ day: r.day, start: r.start, end: r.end }));
-    const withData = m => ({
-        ...m,
-        skills: skillsByUser.get(m.userID) || [],
-        availability: availByUser.get(m.userID) || []
-    });
-
-    const me = withData(members.find(m => Number(m.userID) === Number(userID)) || { userID });
-    const warnings = [];
-    if (me.skills.length === 0) warnings.push("Add skills to your profile to improve your matches.");
-    if (me.availability.length === 0) warnings.push("Set your weekly availability to see who you can meet with.");
-
-    const candidates = others.map(withData);
-    const group = buildOptimalGroup(me, candidates, groupSize);
-    const partner = scoreCandidates(me, candidates, { skillMode: "similar" })[0] || null;
-
-    return { group, partner, warnings };
+    return {
+        group: complementary.slice(0, groupSize),
+        partner: similar[0] || null,
+        warnings: data.warnings
+    };
 }
 
 module.exports = { getSuggestionsForUser, scoreCandidates, getGroupAndPartner };
