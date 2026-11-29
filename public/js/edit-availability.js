@@ -118,10 +118,9 @@ async function saveAvailability() {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Failed to save availability");
-    showMessage("Availability saved.");
+    window.location.href = "/profile/edit";
   } catch (error) {
     showMessage(error.message);
-  } finally {
     saveBtn.disabled = false;
   }
 }

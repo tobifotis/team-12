@@ -7905,3 +7905,5 @@ html body .wmTable .wmInviteIcon {
     top: 0 !important;
   }
 }
+
+.notice[hidden] { display: none; }

@@ -48,6 +48,8 @@
 
   <h1>Enter Your Skills</h1>
 
+  <p class="notice" id="skillsError" hidden></p>
+
   <br>
   <div class="skills-container">
     <div class="enter-skills">
@@ -83,11 +85,25 @@
 <script>
   let skills = [];
 
+  function showError(message) {
+      const el = document.getElementById("skillsError");
+      el.textContent = message;
+      el.hidden = false;
+  }
+
+  function clearError() {
+      const el = document.getElementById("skillsError");
+      el.textContent = "";
+      el.hidden = true;
+  }
+
   function addSkill() {
       const input = document.getElementById("skillInput");
       const skill = input.value.trim();
 
       if (!skill) return;
+
+      clearError();
 
       const alreadyExists = skills.some(
           existingSkill => existingSkill.toLowerCase() === skill.toLowerCase()
@@ -138,24 +154,30 @@
 
   async function submitSkills() {
       if (skills.length === 0) {
-          alert("Please add at least one skill");
+          showError("Please add at least one skill");
           return;
       }
 
-      const res = await fetch("/skills-selection", {
-          method: "POST",
-          headers: {
-              "Content-Type": "application/json"
-          },
-          body: JSON.stringify({ skills })
-      });
+      clearError();
 
-      const data = await res.json();
+      try {
+          const res = await fetch("/skills-selection", {
+              method: "POST",
+              headers: {
+                  "Content-Type": "application/json"
+              },
+              body: JSON.stringify({ skills })
+          });
 
-      if (data.success) {
-          window.location.href = "/availability";
-      } else {
-          alert("Error saving skills");
+          const data = await res.json();
+
+          if (data.success) {
+              window.location.href = "/availability";
+          } else {
+              showError("Error saving skills");
+          }
+      } catch (err) {
+          showError("Error saving skills");
       }
   }
 
