@@ -128,11 +128,11 @@ Application Link: https://team-12-6vv0.onrender.com/
 5. On the Workspace page, click Create Group.
 6. On the Create Group page, enter in a group name, the description (optional), and join type (public/private), and then click Create Group.
 
-![Groupify Create Group Page/UI NOT FINISHED](public/images/creategroup.png)
+![Groupify Create Group Page](public/images/creategroup.png)
 
 *Figure 1. Create Group Page*
 
-![Groupify Join Group Page/UI NOT FINISHED](public/images/joingroup.png)
+![Groupify Join Group Page](public/images/joingroup.png)
 
 *Figure 2. Join Group Page*
 
@@ -154,11 +154,11 @@ Application Link: https://team-12-6vv0.onrender.com/
 4. On the Group page, click Groupchat to access the group page's groupchat.
 5. The user can type in a message and send a message to the groupchat by clicking the send button, or click on an individual user on the left panel to chat individually.
 
-![Groupify Workspace Groupchat/UI NOT FINISHED](public/images/workgroupchat.png)
+![Groupify Workspace Groupchat](public/images/workgroupchat.png)
 
 *Figure 1. Groupchat Page in a Workspace*
 
-![Groupify Group Groupchat/UI NOT FINISHED](public/images/groupgroupchat.png)
+![Groupify Group Groupchat](public/images/groupgroupchat.png)
 
 *Figure 2. Groupchat Page in a Workspace*
 
@@ -172,11 +172,11 @@ Application Link: https://team-12-6vv0.onrender.com/
 4. On the Group page, click Planning to access the Planning page.
 5. The user can type in a message and send a message to the groupchat by clicking the send button, or click on an individual user on the left panel to chat individually.
 
-![Groupify Planning Page/UI NOT FINISHED](public/images/planningpage.png)
+![Groupify Planning Page](public/images/planningpage.png)
 
 *Figure 1. Planning Page*
 
-![Groupify Planning Page with content filled out/UI NOT FINISHED](public/images/planningpagecontent.png)
+![Groupify Planning Page with content filled out](public/images/planningpagecontent.png)
 
 *Figure 2. Planning Page with content filled out*
 
@@ -189,11 +189,11 @@ Application Link: https://team-12-6vv0.onrender.com/
 3. Click on a the AI Optimal Group Suggestions button (the small button with the stars).
 4. Scroll on the AI Suggestions page to see the personalized suggestions for group formations.
 
-![Groupify AI Suggestions Page/UI NOT FINISHED](public/images/aisuggestionspage.png)
+![Groupify AI Suggestions Page](public/images/aisuggestionspage.png)
 
 *Figure 1. AI Suggestions Page*
 
-![Groupify AI Suggestions Page Continued/UI NOT FINISHED](public/images/aisuggestionspage2.png)
+![Groupify AI Suggestions Page Continued](public/images/aisuggestionspage2.png)
 
 *Figure 2. AI Suggestions Page Continued*
 
@@ -210,11 +210,11 @@ Application Link: https://team-12-6vv0.onrender.com/
 7. Click Edit Availability to get taken to the Weekly Availability page to edit one's availability. Click on the available button next to the days one is available on, and enter in the start and end time of one's availability on that day.
 8. Click Exit if the user does not want to save changes
 
-![Groupify Profile Page/UI NOT FINISHED](public/images/profilepage.png)
+![Groupify Profile Page](public/images/profilepage.png)
 
 *Figure 1. Profile Page*
 
-![Groupify Edit Profile Page/UI NOT FINISHED](public/images/editprofile.png)
+![Groupify Edit Profile Page](public/images/editprofile.png)
 
 *Figure 2. Edit Profile Page*
 
